@@ -1,0 +1,761 @@
+import { useState, useEffect } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Play, Plus, Check, Star, Clock, Calendar, Globe,
+  Heart, Share2, ChevronRight, Eye, Users,
+  MessageSquare, ThumbsUp, ChevronDown, Download,
+  HardDrive, Film, Award, Clapperboard, Info, MoreHorizontal, X
+} from 'lucide-react';
+import { getMovieById, getSimilarMovies, getMovieGenres, getClipsByMovie } from '../lib/api';
+import { fetchMovieDetails, fetchSimilarMovies } from '../lib/tmdbService';
+import { mapDbMovieToMovie, mapDbActorToCastMember } from '../lib/mappers';
+import { supabase } from '../lib/supabase';
+import type { Movie as DbMovie, Genre, ExploreClip, Actor } from '../lib/database.types';
+import { Movie, CastMember } from '../types';
+import CinematicLoader from '../components/CinematicLoader';
+
+const mockComments = [
+  {
+    id: 1,
+    name: 'Reza M.',
+    avatar: 'RM',
+    text: 'Absolutely stunning cinematography. The final act blew my mind.',
+    likes: 142,
+    time: '2 days ago',
+    replies: [
+      {
+        id: 11,
+        name: 'Sara K.',
+        avatar: 'SK',
+        text: '@Reza M. Totally agree! The lighting in that scene was incredible.',
+        likes: 23,
+        time: '1 day ago',
+        replyTo: 'Reza M.',
+        replies: [
+          {
+            id: 111,
+            name: 'Ali H.',
+            avatar: 'AH',
+            text: '@Sara K. The director really knows how to create atmosphere.',
+            likes: 8,
+            time: '12 hours ago',
+            replyTo: 'Sara K.',
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: 2,
+    name: 'Sara K.',
+    avatar: 'SK',
+    text: 'One of the best films I have ever seen. A masterpiece.',
+    likes: 89,
+    time: '3 days ago',
+    replies: []
+  },
+  {
+    id: 3,
+    name: 'Ali H.',
+    avatar: 'AH',
+    text: 'The performances were outstanding. Highly recommended.',
+    likes: 67,
+    time: '1 week ago',
+    replies: [
+      {
+        id: 31,
+        name: 'Reza M.',
+        avatar: 'RM',
+        text: '@Ali H. The lead actor deserved an award for this role.',
+        likes: 15,
+        time: '5 days ago',
+        replyTo: 'Ali H.',
+      }
+    ]
+  },
+];
+
+const mockAwards = [
+  { ceremony: 'Film Festival', year: 2024, award: 'Best Film', won: true },
+  { ceremony: 'International Film Festival', year: 2024, award: 'Best Director', won: true },
+  { ceremony: 'Screen Awards', year: 2023, award: 'Best Original Screenplay', won: false },
+];
+
+const downloadOptions = [
+  { quality: '1080p', label: 'Full HD', size: '2.3 GB' },
+  { quality: '720p', label: 'HD', size: '1.1 GB' },
+  { quality: '480p', label: 'SD', size: '520 MB' },
+];
+
+interface Comment {
+  id: number;
+  name: string;
+  avatar: string;
+  text: string;
+  likes: number;
+  time: string;
+  replyTo?: string;
+  replies?: Comment[];
+}
+
+function CommentItem({ comment, depth = 0, onLike, commentLikes }: {
+  comment: Comment;
+  depth?: number;
+  onLike: (id: number) => void;
+  commentLikes: Record<number, boolean>;
+}) {
+  const hasReplies = comment.replies && comment.replies.length > 0;
+  const indentClass = depth > 0 ? 'mr-12 md:mr-16' : '';
+  const showThreadLine = depth > 0 || hasReplies;
+
+  return (
+    <div className={`${indentClass}`}>
+      <div className="relative">
+        {/* Thread connector line */}
+        {showThreadLine && (
+          <div className="absolute left-[18px] top-9 bottom-0 w-px bg-dark-700/50" />
+        )}
+
+        <div className="flex items-start gap-3 relative">
+          {/* Avatar */}
+          <div className="w-9 h-9 rounded-full bg-accent-600/50 flex items-center justify-center text-white font-bold text-xs flex-shrink-0 relative z-10">
+            {comment.avatar}
+          </div>
+
+          {/* Comment content */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-sm font-semibold text-white">{comment.name}</span>
+              <span className="text-xs text-gray-500">{comment.time}</span>
+              <button className="ml-auto text-gray-500 hover:text-white transition-colors">
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Reply-to mention */}
+            {comment.replyTo && (
+              <span className="text-accent-400 text-sm font-medium hover:underline cursor-pointer">
+                @{comment.replyTo}
+              </span>
+            )}
+
+            <p className="text-gray-300 text-sm leading-relaxed">{comment.text}</p>
+
+            {/* Action buttons */}
+            <div className="flex items-center gap-4 mt-2">
+              <button
+                onClick={() => onLike(comment.id)}
+                className={`flex items-center gap-1.5 text-xs transition-colors ${commentLikes[comment.id] ? 'text-accent-400' : 'text-gray-500 hover:text-white'}`}
+              >
+                <ThumbsUp className={`w-3.5 h-3.5 ${commentLikes[comment.id] ? 'fill-current' : ''}`} />
+                {comment.likes + (commentLikes[comment.id] ? 1 : 0)}
+              </button>
+              <button className="text-xs text-gray-500 hover:text-white transition-colors">
+                Reply
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Nested replies */}
+      {hasReplies && (
+        <div className="mt-3">
+          {comment.replies!.map((reply) => (
+            <CommentItem
+              key={reply.id}
+              comment={reply}
+              depth={depth + 1}
+              onLike={onLike}
+              commentLikes={commentLikes}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Accordion({ title, icon: Icon, children, defaultOpen = false }: {
+  title: string;
+  icon: React.ElementType;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="glass rounded-2xl overflow-hidden">
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="w-full flex items-center justify-between p-5 text-left hover:bg-dark-700/30 transition-colors"
+      >
+        <div className="flex items-center gap-3">
+          <Icon className="w-5 h-5 text-accent-400" />
+          <span className="text-white font-semibold">{title}</span>
+        </div>
+        <motion.div animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.2 }}>
+          <ChevronDown className="w-5 h-5 text-gray-400" />
+        </motion.div>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ height: 0 }}
+            animate={{ height: 'auto' }}
+            exit={{ height: 0 }}
+            transition={{ duration: 0.25, ease: 'easeInOut' }}
+            className="overflow-hidden"
+          >
+            <div className="px-5 pb-5 border-t border-dark-700/50">
+              {children}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export default function MovieDetailPage() {
+  const { id } = useParams<{ id: string }>();
+
+  const [movie, setMovie] = useState<Movie | null>(null);
+  const [clips, setClips] = useState<ExploreClip[]>([]);
+  const [similarMovies, setSimilarMovies] = useState<Movie[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [isSaved, setIsSaved] = useState(false);
+  const [isLiked, setIsLiked] = useState(false);
+  const [userRating, setUserRating] = useState(0);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [commentLikes, setCommentLikes] = useState<Record<number, boolean>>({});
+  const [showTrailerModal, setShowTrailerModal] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    setLoading(true);
+    (async () => {
+      const dbMovie = await getMovieById(id);
+
+      if (dbMovie) {
+        // Supabase path
+        const [g, c, sim] = await Promise.all([
+          getMovieGenres(dbMovie.id),
+          getClipsByMovie(dbMovie.id),
+          getSimilarMovies(dbMovie.id),
+        ]);
+
+        const { data: castLinks } = await supabase
+          .from('movie_actors')
+          .select('actor_id, character_name')
+          .eq('movie_id', dbMovie.id)
+          .limit(12);
+
+        let cast: CastMember[] = [];
+        if (castLinks?.length) {
+          const { data: actors } = await supabase
+            .from('actors')
+            .select('*')
+            .in('id', castLinks.map((l: any) => l.actor_id));
+          if (actors) {
+            cast = (castLinks as any[]).map((link: any) => {
+              const actor = (actors as Actor[]).find(a => a.id === link.actor_id);
+              return actor ? mapDbActorToCastMember(actor, link.character_name) : null;
+            }).filter((c): c is CastMember => c !== null);
+          }
+        }
+
+        const simGenreMap: Record<string, Genre[]> = {};
+        if (sim.length > 0) {
+          const { data: sgLinks } = await supabase
+            .from('movie_genres')
+            .select('movie_id, genre_id')
+            .in('movie_id', sim.map(s => s.id));
+          if (sgLinks) {
+            for (const link of sgLinks as any[]) {
+              if (!simGenreMap[link.movie_id]) simGenreMap[link.movie_id] = [];
+              const found = g.find(gg => gg.id === link.genre_id);
+              if (found) simGenreMap[link.movie_id].push(found);
+            }
+          }
+        }
+
+        const mappedSimilar = (sim as DbMovie[]).map(m =>
+          mapDbMovieToMovie(m, simGenreMap[m.id] || [])
+        );
+
+        setMovie(mapDbMovieToMovie(dbMovie, g, cast));
+        setClips(c);
+        setSimilarMovies(mappedSimilar);
+      } else {
+        // TMDb fallback — id is a numeric TMDb ID (e.g. "533535")
+        const [tmdbMovie, similar] = await Promise.all([
+          fetchMovieDetails(id),
+          fetchSimilarMovies(id),
+        ]);
+        if (tmdbMovie) setMovie(tmdbMovie);
+        setSimilarMovies(similar);
+      }
+
+      setLoading(false);
+    })();
+  }, [id]);
+
+  if (loading) return <CinematicLoader />;
+
+  if (!movie) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center">
+          <h1 className="text-2xl font-bold text-white">Movie not found</h1>
+          <Link to="/" className="text-accent-400 hover:text-accent-300 mt-4 inline-block">Go back home</Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen -mt-20 md:-mt-24">
+      {/* CINEMATIC BACKDROP */}
+      <div className="relative min-h-screen overflow-hidden">
+        <motion.div
+          initial={{ scale: 1.08 }}
+          animate={{ scale: 1 }}
+          transition={{ duration: 2, ease: 'easeOut' }}
+          className="absolute inset-0"
+        >
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{ backgroundImage: `url(${movie.backdrop})` }}
+          />
+          <div className="absolute inset-0 backdrop-blur-[1px]" />
+        </motion.div>
+
+        <div className="absolute inset-0 bg-gradient-to-t from-dark-900 via-dark-900/50 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-dark-900/70 via-transparent to-dark-900/40" />
+        <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-accent-950/30 to-transparent" />
+
+        {/* MAIN CONTENT */}
+        <div className="absolute inset-0 flex items-center justify-center z-10">
+          <div className="max-w-[1800px] mx-auto px-6 sm:px-8 w-full">
+            <div className="flex flex-col lg:flex-row gap-6 md:gap-10">
+              {/* Poster */}
+              <motion.div
+                initial={{ opacity: 0, y: 40 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6 }}
+                className="flex-shrink-0 mx-auto lg:mx-0"
+              >
+                <div className="w-[160px] md:w-[220px] rounded-2xl overflow-hidden shadow-2xl shadow-black/80 ring-1 ring-white/10">
+                  <img src={movie.poster} alt={movie.title} className="w-full aspect-[2/3] object-cover" />
+                </div>
+                <div className="mt-3 space-y-2">
+                  <p className="text-xs text-gray-500 text-center">Rate this movie</p>
+                  <div className="flex justify-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <motion.button
+                        key={star}
+                        whileHover={{ scale: 1.2 }}
+                        whileTap={{ scale: 0.9 }}
+                        onMouseEnter={() => setHoverRating(star * 2)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        onClick={() => setUserRating(star * 2)}
+                      >
+                        <Star className={`w-5 h-5 transition-colors ${star * 2 <= (hoverRating || userRating) ? 'text-yellow-400 fill-current' : 'text-gray-700'}`} />
+                      </motion.button>
+                    ))}
+                  </div>
+                  {userRating > 0 && (
+                    <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-xs text-accent-400 text-center">
+                      Your rating: {userRating}/10
+                    </motion.p>
+                  )}
+                </div>
+              </motion.div>
+
+              {/* Info */}
+              <motion.div
+                initial={{ opacity: 0, y: 40 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1, duration: 0.6 }}
+                className="flex-1 text-center lg:text-left"
+              >
+                <h1 className="text-3xl md:text-5xl font-display text-white mb-1 text-shadow-lg">
+                  {movie.title}
+                </h1>
+                {movie.titlePersian && <h2 className="text-lg text-gray-400 mb-4">{movie.titlePersian}</h2>}
+
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 md:gap-3 mb-5">
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-yellow-500/20 text-yellow-400">
+                    <Star className="w-4 h-4 fill-current" />
+                    <span className="font-bold">{movie.rating.toFixed(1)}</span>
+                    <span className="text-yellow-500/70 text-xs">IMDb</span>
+                  </div>
+                  {movie.year > 0 && (
+                    <span className="flex items-center gap-1.5 text-sm text-gray-400">
+                      <Calendar className="w-4 h-4" />{movie.year}
+                    </span>
+                  )}
+                  {movie.duration > 0 && (
+                    <span className="flex items-center gap-1.5 text-sm text-gray-400">
+                      <Clock className="w-4 h-4" />{Math.floor(movie.duration / 60)}h {movie.duration % 60}m
+                    </span>
+                  )}
+                  {movie.country && (
+                    <span className="flex items-center gap-1.5 text-sm text-gray-400">
+                      <Globe className="w-4 h-4" />{movie.country}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap justify-center lg:justify-start gap-2 mb-5">
+                  {movie.genres.map(genre => (
+                    <Link
+                      key={genre}
+                      to={`/search?genre=${encodeURIComponent(genre)}`}
+                      className="px-3 py-1.5 rounded-full glass text-sm text-gray-300 hover:text-white hover:bg-dark-700 transition-colors"
+                    >
+                      {genre}
+                    </Link>
+                  ))}
+                </div>
+
+                {movie.description && (
+                  <p className="text-white/90 leading-relaxed max-w-[700px] mb-6 line-clamp-4 text-right lg:text-left" dir="rtl">
+                    {movie.description}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mb-5">
+                  <motion.button
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.96 }}
+                    className="flex items-center gap-2.5 bg-accent-600 hover:bg-accent-500 text-white font-bold px-8 py-4 rounded-xl shadow-lg shadow-accent-500/30 transition-all text-lg"
+                    onClick={() => window.location.href = `/watch/${movie.id}`}
+                  >
+                    <Play className="w-6 h-6 fill-current" />
+                    Watch Now
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => movie.trailer ? setShowTrailerModal(true) : null}
+                    disabled={!movie.trailer}
+                    className={`flex items-center gap-2.5 px-6 py-4 rounded-xl font-semibold transition-all ${
+                      movie.trailer
+                        ? 'glass text-white hover:bg-dark-700/50'
+                        : 'glass text-gray-600 cursor-not-allowed'
+                    }`}
+                  >
+                    <Play className="w-5 h-5" />
+                    {movie.trailer ? 'Watch Trailer' : 'Trailer N/A'}
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setIsSaved(!isSaved)}
+                    className={`flex items-center gap-2 px-6 py-4 rounded-xl font-semibold transition-all ${
+                      isSaved
+                        ? 'bg-accent-600/30 text-accent-400 border border-accent-500/50'
+                        : 'glass text-white hover:bg-dark-700/50'
+                    }`}
+                  >
+                    {isSaved ? <Check className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
+                    {isSaved ? 'Saved' : 'Add to List'}
+                  </motion.button>
+                </div>
+
+                <div className="flex items-center justify-center lg:justify-start gap-3">
+                  <motion.button
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => setIsLiked(!isLiked)}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-lg transition-all ${isLiked ? 'bg-red-500/20 text-red-400' : 'glass text-gray-400 hover:text-red-400'}`}
+                  >
+                    <Heart className={`w-5 h-5 ${isLiked ? 'fill-current' : ''}`} />
+                    <span className="text-sm">{isLiked ? 'Liked' : 'Like'}</span>
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.9 }}
+                    className="flex items-center gap-2 glass text-gray-400 hover:text-white px-4 py-2.5 rounded-lg transition-all"
+                  >
+                    <Share2 className="w-5 h-5" />
+                    <span className="text-sm">Share</span>
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.9 }}
+                    className="flex items-center gap-2 glass text-gray-400 hover:text-white px-4 py-2.5 rounded-lg transition-all"
+                  >
+                    <Eye className="w-5 h-5" />
+                    <span className="text-sm">Viewed</span>
+                  </motion.button>
+                </div>
+              </motion.div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ACCORDION SECTIONS */}
+      <div className="relative z-20 -mt-32">
+        <div className="max-w-[1800px] mx-auto px-10 sm:px-12">
+          <motion.div
+            initial={{ opacity: 0, y: 30 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3 }}
+            className="mt-10 space-y-3"
+          >
+            {movie.cast.length > 0 && (
+              <Accordion title="Cast" icon={Users}>
+                <div className="flex gap-4 overflow-x-auto scrollbar-hide pb-2 mt-4">
+                  {movie.cast.map((member, index) => (
+                    <Link key={member.id} to={`/actor/${member.id}`}>
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ delay: index * 0.04 }}
+                        whileHover={{ scale: 1.04 }}
+                        className="flex-shrink-0 w-[110px] md:w-[130px] text-center"
+                      >
+                        <div className="w-[90px] md:w-[110px] h-[90px] md:h-[110px] rounded-2xl overflow-hidden mb-2.5 mx-auto ring-1 ring-white/10">
+                          <img
+                            src={member.photo}
+                            alt={member.name}
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = `https://ui-avatars.com/api/?name=${encodeURIComponent(member.name)}&background=7C3AED&color=fff&size=110`;
+                            }}
+                          />
+                        </div>
+                        <p className="text-sm font-medium text-white line-clamp-1 hover:text-accent-400 transition-colors">{member.name}</p>
+                        <p className="text-xs text-accent-400 mt-0.5 line-clamp-1">{member.role}</p>
+                      </motion.div>
+                    </Link>
+                  ))}
+                </div>
+              </Accordion>
+            )}
+
+            <Accordion title="Production" icon={Clapperboard}>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
+                {[
+                  { label: 'Country', value: movie.country },
+                  { label: 'Language', value: movie.language },
+                  { label: 'Year', value: movie.year > 0 ? movie.year.toString() : '—' },
+                  { label: 'Runtime', value: movie.duration > 0 ? `${Math.floor(movie.duration / 60)}h ${movie.duration % 60}m` : '—' },
+                  { label: 'Genres', value: movie.genres.join(', ') || '—' },
+                ].map(item => (
+                  <div key={item.label} className="bg-dark-800/50 rounded-xl p-3">
+                    <p className="text-xs text-gray-500 mb-1">{item.label}</p>
+                    <p className="text-sm text-white font-medium">{item.value}</p>
+                  </div>
+                ))}
+              </div>
+            </Accordion>
+
+            <Accordion title="Reviews" icon={MessageSquare}>
+              <div className="space-y-4 mt-4 mb-4">
+                {mockComments.map((comment) => (
+                  <CommentItem
+                    key={comment.id}
+                    comment={comment}
+                    onLike={(id) => setCommentLikes(prev => ({ ...prev, [id]: !prev[id] }))}
+                    commentLikes={commentLikes}
+                  />
+                ))}
+              </div>
+              <div className="flex gap-3 mt-4">
+                <div className="w-9 h-9 rounded-full bg-accent-600/50 flex items-center justify-center text-white font-bold text-xs flex-shrink-0">
+                  Me
+                </div>
+                <div className="flex-1 relative">
+                  <input type="text" placeholder="Add a comment..." className="w-full input-field pr-12 text-sm" />
+                  <button className="absolute right-3 top-1/2 -translate-y-1/2 text-accent-400 hover:text-accent-300">
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            </Accordion>
+
+            <Accordion title="Awards & Recognition" icon={Award}>
+              <div className="space-y-3 mt-4">
+                {mockAwards.map((award, i) => (
+                  <div key={i} className="flex items-center gap-4 bg-dark-800/40 rounded-xl p-4">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${award.won ? 'bg-yellow-500/20' : 'bg-dark-700'}`}>
+                      <Award className={`w-5 h-5 ${award.won ? 'text-yellow-400' : 'text-gray-500'}`} />
+                    </div>
+                    <div className="flex-1">
+                      <p className="text-white text-sm font-medium">{award.award}</p>
+                      <p className="text-gray-500 text-xs mt-0.5">{award.ceremony} · {award.year}</p>
+                    </div>
+                    <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${award.won ? 'bg-yellow-500/20 text-yellow-400' : 'bg-dark-700 text-gray-500'}`}>
+                      {award.won ? 'Won' : 'Nominated'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Accordion>
+
+            <Accordion title="Download" icon={Download}>
+              <div className="mt-4 space-y-3">
+                <p className="text-xs text-gray-500 mb-4 flex items-center gap-2">
+                  <Info className="w-4 h-4" />
+                  Downloads are available for Premium subscribers. Expires after 30 days.
+                </p>
+                {downloadOptions.map((opt) => (
+                  <div key={opt.quality} className="flex items-center justify-between bg-dark-800/50 rounded-xl p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-accent-600/20 flex items-center justify-center">
+                        <Film className="w-5 h-5 text-accent-400" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-white font-semibold text-sm">{opt.quality}</span>
+                          <span className="text-xs px-1.5 py-0.5 rounded bg-dark-700 text-gray-400">{opt.label}</span>
+                        </div>
+                        <div className="flex items-center gap-3 mt-1 text-xs text-gray-500">
+                          <span className="flex items-center gap-1"><HardDrive className="w-3 h-3" />{opt.size}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <motion.button
+                      whileHover={{ scale: 1.05 }}
+                      whileTap={{ scale: 0.95 }}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent-600 hover:bg-accent-500 text-white text-sm font-medium transition-all"
+                    >
+                      <Download className="w-4 h-4" />
+                      Download
+                    </motion.button>
+                  </div>
+                ))}
+              </div>
+            </Accordion>
+          </motion.div>
+        </div>
+      </div>
+
+      {/* EXPLORE CLIPS */}
+      {clips.length > 0 && (
+        <div className="max-w-[1800px] mx-auto px-6 sm:px-8">
+          <motion.section
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.4 }}
+                className="mt-8"
+              >
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-bold text-white">Clips from this Movie</h2>
+                  <Link to="/explore" className="flex items-center gap-1 text-accent-400 hover:text-accent-300 text-sm">
+                    View in Explore <ChevronRight className="w-4 h-4" />
+                  </Link>
+                </div>
+                <div className="flex gap-3 overflow-x-auto scrollbar-hide pb-2">
+                  {clips.map((clip, index) => (
+                    <motion.div
+                      key={clip.id}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.5 + index * 0.08 }}
+                      className="flex-shrink-0 w-[150px] md:w-[170px] group"
+                    >
+                      <div className="relative aspect-[9/16] rounded-xl overflow-hidden">
+                        <img src={clip.thumbnail_url} alt={clip.title} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent" />
+                        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="w-12 h-12 rounded-full bg-accent-600 flex items-center justify-center shadow-glow">
+                            <Play className="w-5 h-5 text-white fill-current" />
+                          </div>
+                        </div>
+                        <div className="absolute bottom-2 left-2 right-2">
+                          <p className="text-white text-xs font-medium line-clamp-2">{clip.title}</p>
+                        </div>
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.section>
+        </div>
+      )}
+
+      {/* SIMILAR MOVIES */}
+      {similarMovies.length > 0 && (
+        <div className="max-w-[1800px] mx-auto px-6 sm:px-8">
+          <motion.section
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5 }}
+            className="mt-8 pb-14"
+          >
+            <h2 className="text-xl font-bold text-white mb-5">
+              Similar Movies
+              <span className="text-sm text-gray-500 font-normal mr-2"> فیلم‌های مشابه</span>
+            </h2>
+            <div className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
+              {similarMovies.map((sim, index) => (
+                <Link key={sim.id} to={`/movie/${sim.id}`} className="flex-shrink-0 w-[150px] md:w-[170px] group">
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ delay: 0.6 + index * 0.05 }}
+                    whileHover={{ scale: 1.04 }}
+                    className="relative aspect-[2/3] rounded-xl overflow-hidden"
+                  >
+                    <img src={sim.poster} alt={sim.title} className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black to-transparent opacity-70" />
+                    <div className="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded glass text-yellow-400 text-xs">
+                      <Star className="w-3 h-3 fill-current" />{sim.rating.toFixed(1)}
+                    </div>
+                  </motion.div>
+                  <p className="text-sm font-medium text-white mt-2 line-clamp-1 group-hover:text-accent-400 transition-colors">{sim.title}</p>
+                  <p className="text-xs text-gray-500">{sim.year}</p>
+                </Link>
+              ))}
+            </div>
+          </motion.section>
+        </div>
+      )}
+
+      {/* TRAILER MODAL */}
+      <AnimatePresence>
+        {showTrailerModal && movie.trailer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] bg-black/95 backdrop-blur-xl flex items-center justify-center p-4"
+            onClick={() => setShowTrailerModal(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="relative w-full max-w-5xl aspect-video"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                onClick={() => setShowTrailerModal(false)}
+                className="absolute -top-12 right-0 text-white hover:text-accent-400 transition-colors flex items-center gap-2"
+              >
+                <X className="w-6 h-6" />
+                <span className="text-sm">Close</span>
+              </button>
+              <div className="w-full h-full rounded-2xl overflow-hidden shadow-2xl">
+                <iframe
+                  src={`https://www.youtube.com/embed/${movie.trailer.split('v=')[1]}?autoplay=1`}
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  title="Movie Trailer"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
