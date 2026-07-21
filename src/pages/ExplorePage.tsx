@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play, Heart, Bookmark, Share2,
   Volume2, VolumeX, Star, Clock, X,
-  TrendingUp, Eye, Users, ChevronDown, ChevronUp,
+  TrendingUp, Eye, Users, ChevronUp,
   MessageCircle, ThumbsUp, Send, ChevronsUp, Info
 } from 'lucide-react';
 import { clips, movies } from '../data/mockData';
